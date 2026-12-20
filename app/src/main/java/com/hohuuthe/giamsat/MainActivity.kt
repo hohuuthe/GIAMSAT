@@ -68,6 +68,7 @@ private fun HomeGuardScreen() {
     var autoDownload by remember { mutableStateOf(UpdateScheduler.isAutoDownloadEnabled(context)) }
     var updateStatus by remember { mutableStateOf("Chưa kiểm tra bản cập nhật") }
     var screenStatus by remember { mutableStateOf("") }
+    var serverStatus by remember { mutableStateOf("Chưa kiểm tra máy chủ") }
     val currentToken = if (stationActive) StationRuntime.token else pendingCode
 
     val requestCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -140,6 +141,13 @@ private fun HomeGuardScreen() {
                 modifier = Modifier.fillMaxWidth()
             )
             Text("Máy chủ: " + server.trim(), style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = {
+                serverStatus = "Đang kiểm tra máy chủ..."
+                ServerHealth.check(server.trim()) { message ->
+                    (context as ComponentActivity).runOnUiThread { serverStatus = message }
+                }
+            }) { Text("Kiểm tra máy chủ Cloudflare") }
+            Text(serverStatus, style = MaterialTheme.typography.bodySmall)
 
             if (mode == "station") {
                 Text("Camera Station / Chia sẻ màn hình", style = MaterialTheme.typography.titleLarge)
