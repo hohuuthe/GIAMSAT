@@ -1,6 +1,10 @@
 package com.hohuuthe.giamsat
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -18,12 +22,15 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import org.webrtc.SurfaceViewRenderer
+
+private const val DEFAULT_SIGNALING = "https://congviec.huuthe87.workers.dev"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,111 +43,230 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun HomeGuardScreen() {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val rtc = remember { RtcSession(context.applicationContext) }
+    val owner = LocalLifecycleOwner.current
+    val viewerRtc = remember { RtcSession(context.applicationContext) }
+    val stationRtc = StationRuntime.session
+    val stationActive = stationRtc?.active == true
+    val stationStarting = StationRuntime.starting
     var mode by remember { mutableStateOf("home") }
-    var server by remember {
-        mutableStateOf(context.getSharedPreferences("signaling", 0)
-            .getString("server", "https://congviec.huuthe87.workers.dev")?.takeUnless { it.contains("YOUR-WORKER") } ?: "https://congviec.huuthe87.workers.dev")
-    }
-    val stationCode = remember { RoomCode.generate() }
+    var pendingCode by remember { mutableStateOf(RoomCode.generate()) }
     var viewerCode by remember { mutableStateOf("") }
-    var updateStatus by remember { mutableStateOf("Chưa kiểm tra bản cập nhật") }
-    var autoDownload by remember { mutableStateOf(UpdateScheduler.isAutoDownloadEnabled(context)) }
-    var cameraGranted by remember {
-        mutableStateOf(androidx.core.content.ContextCompat.checkSelfPermission(
-            context, Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+    var messageInput by remember { mutableStateOf("") }
+    var server by remember {
+        mutableStateOf(context.getSharedPreferences("signaling", Context.MODE_PRIVATE)
+            .getString("server", DEFAULT_SIGNALING)
+            ?.takeUnless { it.contains("YOUR-WORKER") } ?: DEFAULT_SIGNALING)
     }
-    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+    var cameraGranted by remember { mutableStateOf(hasPermission(context, Manifest.permission.CAMERA)) }
+    var micGranted by remember { mutableStateOf(hasPermission(context, Manifest.permission.RECORD_AUDIO)) }
+    var notificationsGranted by remember {
+        mutableStateOf(Build.VERSION.SDK_INT < 33 || hasPermission(context, Manifest.permission.POST_NOTIFICATIONS))
+    }
+    var useMicrophone by remember { mutableStateOf(false) }
+    var autoDownload by remember { mutableStateOf(UpdateScheduler.isAutoDownloadEnabled(context)) }
+    var updateStatus by remember { mutableStateOf("Chưa kiểm tra bản cập nhật") }
+
+    val requestCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         cameraGranted = it
     }
-    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    val scan = rememberLauncherForActivityResult(ScanContract()) { result ->
+    val requestMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        micGranted = it
+        useMicrophone = it
+    }
+    val requestNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        notificationsGranted = it
+    }
+    val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         result.contents?.let { viewerCode = it.trim() }
     }
-    DisposableEffect(lifecycleOwner) {
+
+    DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
-            // Explicitly stop sharing when the application becomes non-visible.
-            if (event == Lifecycle.Event.ON_STOP) rtc.stop()
+            // The viewer stops when it leaves the foreground; only an explicitly
+            // started camera Foreground Service may keep the Station streaming.
+            if (event == Lifecycle.Event.ON_STOP) viewerRtc.stop()
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer); rtc.dispose() }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer); viewerRtc.dispose() }
     }
+
+    val activeRtc: RtcSession? = if (mode == "station") stationRtc else viewerRtc
+    val currentToken = if (stationActive) StationRuntime.token else pendingCode
+
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("HomeGuard AI", style = MaterialTheme.typography.headlineMedium)
-        Text("Thử nghiệm 0.2.1 • WebRTC chỉ chạy khi mở ứng dụng", style = MaterialTheme.typography.bodySmall)
+        Text("GIAMSAT 0.3.0 • Theo dõi minh bạch, có thông báo đang giám sát",
+            style = MaterialTheme.typography.bodySmall)
+        if (stationActive) {
+            Text("CAMERA ĐANG HOẠT ĐỘNG - thông báo Android luôn có nút DỪNG",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.titleMedium)
+        }
+
         if (mode == "home") {
-            Text("Chọn vai trò cho điện thoại này")
-            Button(onClick = { mode = "station" }, modifier = Modifier.fillMaxWidth()) {
-                Text("Điện thoại cũ • Camera Station")
+            Text("Chọn vai trò cho điện thoại")
+            Button(onClick = { mode = "station" }, Modifier.fillMaxWidth()) {
+                Text(if (stationActive) "Quản lý Camera Station đang hoạt động" else "Điện thoại cũ • Camera Station")
             }
-            OutlinedButton(onClick = { mode = "viewer" }, modifier = Modifier.fillMaxWidth()) {
-                Text("Điện thoại chính • Controller")
+            OutlinedButton(onClick = { mode = "viewer" }, Modifier.fillMaxWidth()) {
+                Text("Điện thoại điều khiển • Controller")
             }
+            Text("Điện thoại cũ chỉ phát camera khi bạn tự cho phép. Có thể để ứng dụng ở nền sau khi bắt đầu, nhưng phiên giám sát luôn có thông báo và nút dừng.",
+                style = MaterialTheme.typography.bodyMedium)
         } else {
             OutlinedTextField(
-                value = server,
-                onValueChange = { server = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Máy chủ signaling HTTPS") },
-                singleLine = true
+                value = server, onValueChange = { server = it },
+                label = { Text("Cloudflare signaling HTTPS") }, singleLine = true,
+                enabled = !stationActive && !viewerRtc.active,
+                modifier = Modifier.fillMaxWidth()
             )
-            Text("Nhập địa chỉ Cloudflare Worker đã triển khai trên cả hai máy.",
-                style = MaterialTheme.typography.bodySmall)
+            Text("Máy chủ: " + server.trim(), style = MaterialTheme.typography.bodySmall)
+
             if (mode == "station") {
-                Text("Mã ghép nối phiên này (bí mật, chỉ chia sẻ cho thiết bị của bạn)")
-                Text(stationCode, style = MaterialTheme.typography.titleMedium)
-                val qrBitmap = remember(stationCode) { RoomCode.qrBitmap(stationCode) }
-                Image(qrBitmap.asImageBitmap(), contentDescription = "QR ghép nối camera",
-                    modifier = Modifier.size(180.dp))
+                Text("Camera Station", style = MaterialTheme.typography.titleLarge)
+                Text("Mã ghép nối chỉ dùng cho phiên giám sát này. Bật camera trước khi điện thoại điều khiển quét QR.")
+                Text(currentToken, style = MaterialTheme.typography.titleMedium)
+                val qr = remember(currentToken) { RoomCode.qrBitmap(currentToken) }
+                Image(qr.asImageBitmap(), contentDescription = "QR ghép nối riêng tư",
+                    modifier = Modifier.size(190.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cb.setPrimaryClip(ClipData.newPlainText("Mã GIAMSAT", currentToken))
+                    }) { Text("Sao chép mã") }
+                    OutlinedButton(onClick = { pendingCode = RoomCode.generate() },
+                        enabled = !stationActive && !stationStarting) { Text("Tạo mã mới") }
+                }
+
                 if (!cameraGranted) {
-                    Button(onClick = { cameraPermission.launch(Manifest.permission.CAMERA) }) {
-                        Text("Cho phép camera")
+                    Button(onClick = { requestCamera.launch(Manifest.permission.CAMERA) }) {
+                        Text("Cấp quyền camera")
                     }
                 }
-                Text("Camera chỉ ghi hình khi bạn bấm Bắt đầu. Dừng khi đóng ứng dụng.")
-            } else {
-                OutlinedTextField(value = viewerCode, onValueChange = { viewerCode = it.trim() },
-                    label = { Text("Mã ghép nối 22 ký tự") }, modifier = Modifier.fillMaxWidth(),
-                    singleLine = true)
-                OutlinedButton(onClick = {
-                    scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                        .setPrompt("Quét mã QR trên Camera Station").setBeepEnabled(false))
-                }) { Text("Quét mã QR ghép nối") }
-                Text("Chỉ một điện thoại xem được trong mỗi phiên. Không lưu mật khẩu phiên.")
-            }
-            if (!rtc.active) {
-                Button(
-                    enabled = if (mode == "station") cameraGranted else RoomCode.valid(viewerCode),
-                    onClick = {
-                        context.getSharedPreferences("signaling", 0).edit()
-                            .putString("server", server).apply()
-                        rtc.start(server, if (mode == "station") stationCode else viewerCode,
-                            if (mode == "station") "station" else "viewer")
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text(if (mode == "station") "Bắt đầu chia sẻ camera" else "Xem camera trực tiếp") }
-            } else {
-                Button(onClick = { rtc.stop() }, modifier = Modifier.fillMaxWidth()) {
-                    Text("DỪNG phiên giám sát")
+                if (Build.VERSION.SDK_INT >= 33 && !notificationsGranted) {
+                    Button(onClick = {
+                        requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }) { Text("Cho phép thông báo đang giám sát") }
                 }
-                WebRtcPreview(rtc, mode == "station")
+
+                if (!stationActive) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Sử dụng micro trong phiên", modifier = Modifier.weight(1f))
+                        Switch(checked = useMicrophone, enabled = !stationStarting,
+                            onCheckedChange = {
+                                if (!it) useMicrophone = false
+                                else if (micGranted) useMicrophone = true
+                                else requestMic.launch(Manifest.permission.RECORD_AUDIO)
+                            })
+                    }
+                    Text("Micro mặc định TẮT. Chỉ bắt đầu sau khi chủ máy cũ cho phép và khởi động phiên.",
+                        style = MaterialTheme.typography.bodySmall)
+                    Button(
+                        enabled = cameraGranted && notificationsGranted && !stationStarting &&
+                            server.trim().startsWith("https://"),
+                        onClick = {
+                            context.getSharedPreferences("signaling", Context.MODE_PRIVATE).edit()
+                                .putString("server", server.trim()).apply()
+                            StationRuntime.requestStart(context, server.trim(), currentToken, useMicrophone)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (stationStarting) "Đang bật phiên..." else "BẮT ĐẦU CHIA SẺ CAMERA") }
+                } else {
+                    Text("Micro: " + if (stationRtc?.audioEnabled == true) "ĐANG BẬT" else "TẮT")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Cho phép người xem chuyển camera", modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = stationRtc?.remoteSwitchAllowed ?: false,
+                            onCheckedChange = { stationRtc?.setRemoteCameraSwitchAllowed(it) }
+                        )
+                    }
+                    OutlinedButton(onClick = { stationRtc?.switchCamera() }) {
+                        Text("Đổi camera trước / sau trên máy cũ")
+                    }
+                    Button(
+                        onClick = {
+                            StationRuntime.requestStop(context)
+                            pendingCode = RoomCode.generate()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    ) { Text("DỪNG CAMERA VÀ MICRO NGAY") }
+                }
+                if (StationRuntime.error.isNotBlank()) {
+                    Text(StationRuntime.error, color = MaterialTheme.colorScheme.error)
+                }
+            } else {
+                Text("Controller - xem trực tiếp", style = MaterialTheme.typography.titleLarge)
+                OutlinedTextField(
+                    value = viewerCode, onValueChange = { viewerCode = it.trim() },
+                    label = { Text("Mã ghép nối 22 ký tự") }, singleLine = true,
+                    enabled = !viewerRtc.active, modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedButton(onClick = {
+                    scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                        .setPrompt("Quét mã QR từ điện thoại cũ").setBeepEnabled(false))
+                }, enabled = !viewerRtc.active) { Text("Quét mã QR") }
+                if (!viewerRtc.active) {
+                    Button(enabled = RoomCode.valid(viewerCode) && server.startsWith("https://"),
+                        onClick = {
+                            context.getSharedPreferences("signaling", Context.MODE_PRIVATE).edit()
+                                .putString("server", server.trim()).apply()
+                            viewerRtc.start(server.trim(), viewerCode, "viewer")
+                        }, modifier = Modifier.fillMaxWidth()
+                    ) { Text("XEM CAMERA TRỰC TIẾP") }
+                } else {
+                    Button(onClick = { viewerRtc.stop() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Ngắt kết nối xem camera")
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Phát âm thanh", modifier = Modifier.weight(1f))
+                        Switch(checked = viewerRtc.speakerEnabled,
+                            onCheckedChange = { viewerRtc.setSpeakerEnabled(it) })
+                    }
+                    Text("Pin camera: " + if (viewerRtc.remoteBattery < 0) "Đang chờ..." else (viewerRtc.remoteBattery.toString() + "%"))
+                    Text("Micro thiết bị cũ: " + if (viewerRtc.audioEnabled) "đang chia sẻ" else "tắt")
+                    Button(
+                        enabled = viewerRtc.remoteSwitchAllowed,
+                        onClick = { viewerRtc.requestCameraSwitch() }
+                    ) { Text("Yêu cầu đổi camera từ xa") }
+                    Text("Chủ điện thoại cũ phải bật 'Cho phép người xem chuyển camera' trong phiên này.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
             }
-            Text("Trạng thái: " + rtc.status)
-            TextButton(onClick = { rtc.stop(); mode = "home" }) { Text("Quay về chọn chế độ") }
+
+            if (activeRtc?.active == true) {
+                WebRtcPreview(activeRtc, mode == "station")
+                HorizontalDivider()
+                Text("Tin nhắn giữa hai điện thoại", style = MaterialTheme.typography.titleMedium)
+                for (line in activeRtc.chatHistory.takeLast(8)) {
+                    Text(line, style = MaterialTheme.typography.bodySmall)
+                }
+                OutlinedTextField(value = messageInput, onValueChange = { messageInput = it.take(500) },
+                    label = { Text("Nhập tin nhắn tối đa 500 ký tự") }, modifier = Modifier.fillMaxWidth())
+                Button(onClick = {
+                    if (activeRtc.sendMessage(messageInput)) messageInput = ""
+                }, enabled = messageInput.isNotBlank()) { Text("Gửi tin nhắn") }
+            }
+            Text("Trạng thái: " + (activeRtc?.status ?: "Chưa bắt đầu"),
+                style = MaterialTheme.typography.bodyMedium)
+            if (mode == "station" && stationActive) {
+                Text("Có thể chuyển ứng dụng sang nền. Camera tiếp tục truyền vì đã kích hoạt Foreground Service; thông báo hệ thống luôn có nút DỪNG.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick = { if (mode == "viewer") viewerRtc.stop(); mode = "home" }) {
+                Text("Quay lại màn hình chính")
+            }
         }
         HorizontalDivider()
         Text("Cập nhật ứng dụng", style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Tự tải APK mới", modifier = Modifier.weight(1f))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Tự tải APK mới từ GitHub Releases", modifier = Modifier.weight(1f))
             Switch(checked = autoDownload, onCheckedChange = {
                 autoDownload = it
                 UpdateScheduler.setAutoDownloadEnabled(context, it)
-                if (it && Build.VERSION.SDK_INT >= 33)
-                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             })
         }
         OutlinedButton(onClick = {
@@ -151,11 +277,15 @@ private fun HomeGuardScreen() {
                     if (result.apkUrl != null) UpdateChecker.openRelease(context, result.apkUrl)
                 }
             }
-        }) { Text("Kiểm tra cập nhật từ GitHub Releases") }
+        }) { Text("Kiểm tra phiên bản mới") }
         Text(updateStatus, style = MaterialTheme.typography.bodySmall)
-        Text("Android luôn yêu cầu xác nhận trước khi cài APK. Không cập nhật bí mật.",
+        Text("Android yêu cầu xác nhận khi cài APK. Chỉ sử dụng bản phát hành đã ký và tin cậy.",
             style = MaterialTheme.typography.bodySmall)
     }
+}
+
+private fun hasPermission(context: Context, permission: String): Boolean {
+    return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 }
 
 @Composable
@@ -165,7 +295,7 @@ private fun WebRtcPreview(session: RtcSession, local: Boolean) {
             SurfaceViewRenderer(context).also {
                 it.init(session.egl.eglBaseContext, null)
                 it.setEnableHardwareScaler(true)
-                it.setMirror(local)
+                it.setMirror(local && session.frontFacing)
                 session.attachRenderer(it, local)
             }
         },
