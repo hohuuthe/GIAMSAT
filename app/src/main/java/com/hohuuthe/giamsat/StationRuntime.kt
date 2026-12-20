@@ -18,7 +18,7 @@ object StationRuntime {
     var starting by mutableStateOf(false)
         private set
 
-    fun requestStart(context: Context, url: String, pairingToken: String, microphone: Boolean) {
+    fun requestStart(context: Context, url: String, pairingToken: String, microphone: Boolean, screenConsent: Intent? = null) {
         if (session?.active == true || starting) return
         error = ""
         if (!RoomCode.valid(pairingToken) || !url.trim().startsWith("https://")) {
@@ -31,7 +31,8 @@ object StationRuntime {
                 .setAction(MonitoringService.ACTION_START)
                 .putExtra(MonitoringService.EXTRA_SERVER, url)
                 .putExtra(MonitoringService.EXTRA_TOKEN, pairingToken)
-                .putExtra(MonitoringService.EXTRA_MICROPHONE, microphone)
+                .putExtra(MonitoringService.EXTRA_MICROPHONE, if (screenConsent != null) false else microphone)
+                .putExtra(MonitoringService.EXTRA_SCREEN_DATA, screenConsent)
             ContextCompat.startForegroundService(context, intent)
         } catch (e: Exception) {
             error = "Không khởi động được giám sát: " + (e.message ?: "hệ thống từ chối")
@@ -39,13 +40,13 @@ object StationRuntime {
         }
     }
 
-    internal fun started(context: Context, url: String, pairingToken: String, microphone: Boolean) {
+    internal fun started(context: Context, url: String, pairingToken: String, microphone: Boolean, screenConsent: Intent? = null) {
         if (session?.active == true) {
             starting = false
             return
         }
         val newSession = RtcSession(context.applicationContext)
-        newSession.start(url, pairingToken, "station", microphone)
+        newSession.start(url, pairingToken, "station", microphone, screenConsent)
         if (!newSession.active) {
             error = newSession.status
             newSession.dispose()
