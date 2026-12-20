@@ -11,6 +11,7 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@v4
       - name: Check DNS for provided Worker
         run: |
           echo "Resolving congviec.huuthe87.workers.dev ..."
