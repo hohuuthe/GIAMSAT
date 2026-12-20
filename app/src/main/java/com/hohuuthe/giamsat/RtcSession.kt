@@ -1,6 +1,15 @@
 package com.hohuuthe.giamsat
 
 import android.content.Context
+import android.content.ContentValues
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.view.PixelCopy
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.concurrent.thread
 import android.os.BatteryManager
 import androidx.compose.runtime.mutableStateListOf
 import java.nio.ByteBuffer
@@ -267,6 +276,72 @@ class RtcSession(private val context: Context) {
     fun requestCameraSwitch(): Boolean {
         if (role != "viewer" || !remoteSwitchAllowed) return false
         return sendData(JSONObject().put("type", "switch-camera"))
+    }
+
+    /** A local button captures only the currently displayed frame. Never remote-triggered. */
+    fun saveSnapshot() {
+        val renderer = if (role == "station") localRenderer else remoteRenderer
+        if (renderer == null || renderer.width < 2 || renderer.height < 2) {
+            status = "Chưa có khung hình để chụp"
+            return
+        }
+        val bitmap = Bitmap.createBitmap(renderer.width, renderer.height, Bitmap.Config.ARGB_8888)
+        try {
+            PixelCopy.request(renderer, bitmap, { result ->
+                if (result != PixelCopy.SUCCESS) {
+                    bitmap.recycle()
+                    status = "Không lấy được khung hình: " + result
+                } else {
+                    thread(name = "GIAMSAT-save-snapshot") {
+                        val resultText = try {
+                            val fileName = "HomeGuardAI-" + System.currentTimeMillis() + ".jpg"
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                val values = ContentValues().apply {
+                                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/HomeGuardAI")
+                                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                                }
+                                val resolver = context.contentResolver
+                                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                                    ?: error("Không tạo được ảnh")
+                                try {
+                                    resolver.openOutputStream(uri)?.use { stream ->
+                                        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, stream))
+                                            error("Không ghi được ảnh")
+                                    } ?: error("Không mở được tệp ảnh")
+                                    values.clear()
+                                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                                    resolver.update(uri, values, null, null)
+                                } catch (e: Exception) {
+                                    resolver.delete(uri, null, null)
+                                    throw e
+                                }
+                                "Đã lưu ảnh trong Pictures/HomeGuardAI"
+                            } else {
+                                val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+                                    ?: context.filesDir, "HomeGuardAI")
+                                if (!dir.exists() && !dir.mkdirs()) error("Không tạo được thư mục ảnh")
+                                val file = File(dir, fileName)
+                                FileOutputStream(file).use { stream ->
+                                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, stream))
+                                        error("Không ghi được ảnh")
+                                }
+                                "Đã lưu ảnh: " + file.absolutePath
+                            }
+                        } catch (e: Exception) {
+                            "Lỗi lưu ảnh: " + (e.message ?: e.javaClass.simpleName)
+                        } finally {
+                            bitmap.recycle()
+                        }
+                        postStatus(resultText)
+                    }
+                }
+            }, main)
+        } catch (e: Exception) {
+            bitmap.recycle()
+            status = "Không chụp được: " + (e.message ?: "không hỗ trợ")
+        }
     }
 
     fun setRemoteCameraSwitchAllowed(allowed: Boolean) {

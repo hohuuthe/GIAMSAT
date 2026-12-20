@@ -239,6 +239,9 @@ private fun HomeGuardScreen() {
 
             if (activeRtc?.active == true) {
                 WebRtcPreview(activeRtc, mode == "station")
+                OutlinedButton(onClick = { activeRtc.saveSnapshot() }) {
+                    Text("Chụp ảnh khung hình đang xem")
+                }
                 HorizontalDivider()
                 Text("Tin nhắn giữa hai điện thoại", style = MaterialTheme.typography.titleMedium)
                 for (line in activeRtc.chatHistory.takeLast(8)) {
