@@ -1,0 +1,41 @@
+name: Check GIAMSAT signaling endpoint
+on:
+  push:
+    paths:
+      - ".github/workflows/check-signaling-endpoint.yml"
+  workflow_dispatch:
+
+jobs:
+  check-endpoint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check DNS for provided Worker
+        run: |
+          echo "Resolving congviec.huuthe87.workers.dev ..."
+          getent ahostsv4 congviec.huuthe87.workers.dev || {
+            echo "::error::Provided hostname does not resolve in GitHub Actions"
+            exit 1
+          }
+      - name: Check correct WebRTC signaling service
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL="https://congviec.huuthe87.workers.dev/health"
+          echo "Checking public /health endpoint ..."
+          body=$(curl --fail --silent --show-error --location --max-time 15 --retry 2 "$URL") || {
+            echo "::error::Could not fetch $URL"
+            exit 1
+          }
+          echo "Health response: $body"
+          RESPONSE="$body" python3 - <<'PY'
+          import os, json, sys
+          try:
+              body = json.loads(os.environ["RESPONSE"])
+              assert body.get("service") == "giamsat-signaling" and body.get("status") == "ok"
+          except (ValueError, KeyError, AssertionError):
+              print("::error::Wrong or missing service! Expected giamsat-signaling / ok")
+              sys.exit(1)
+          print("PASS: This is the expected GIAMSAT WebRTC signaling Worker.")
+          PY
