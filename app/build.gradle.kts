@@ -13,7 +13,25 @@ android {
         versionCode = 4
         versionName = "0.3.0"
     }
-    buildTypes { release { isMinifyEnabled = false } }
+    val releaseKeystore = System.getenv("GIAMSAT_KEYSTORE_FILE")
+    signingConfigs {
+        if (!releaseKeystore.isNullOrBlank()) {
+            create("ciRelease") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("GIAMSAT_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("GIAMSAT_KEY_ALIAS")
+                keyPassword = System.getenv("GIAMSAT_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            if (!releaseKeystore.isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("ciRelease")
+            }
+        }
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }

@@ -1,0 +1,80 @@
+name: Publish signed Android APK
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version matching versionName in app/build.gradle.kts, e.g. v0.3.0'
+        required: true
+        default: 'v0.3.0'
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GIAMSAT_KEYSTORE_PASSWORD: ${{ secrets.GIAMSAT_KEYSTORE_PASSWORD }}
+      GIAMSAT_KEY_ALIAS: ${{ secrets.GIAMSAT_KEY_ALIAS }}
+      GIAMSAT_KEY_PASSWORD: ${{ secrets.GIAMSAT_KEY_PASSWORD }}
+      GIAMSAT_KEYSTORE_B64: ${{ secrets.GIAMSAT_KEYSTORE_B64 }}
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Check version and secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Expected tag vX.Y.Z"; exit 1; }
+          grep -F "versionName = \"${RELEASE_TAG#v}\"" app/build.gradle.kts || { echo "::error::Update app versionName first"; exit 1; }
+          test -n "$GIAMSAT_KEYSTORE_B64" && test -n "$GIAMSAT_KEYSTORE_PASSWORD" && test -n "$GIAMSAT_KEY_ALIAS" && test -n "$GIAMSAT_KEY_PASSWORD" || {
+            echo "::error::Missing release signing GitHub Actions secrets"; exit 1;
+          }
+      - name: Install Android SDK
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDK_MANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | head -n 1)"
+          "$SDK_MANAGER" --install 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Decode private signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$GIAMSAT_KEYSTORE_PASSWORD"
+          echo "::add-mask::$GIAMSAT_KEY_PASSWORD"
+          echo "$GIAMSAT_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/giamsat-release.jks"
+          chmod 600 "$RUNNER_TEMP/giamsat-release.jks"
+          echo "GIAMSAT_KEYSTORE_FILE=$RUNNER_TEMP/giamsat-release.jks" >> "$GITHUB_ENV"
+      - name: Assemble signed release APK
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Verify signature and produce checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          mkdir -p dist
+          cp "$APK" dist/HomeGuardAI-${RELEASE_TAG}.apk
+          (cd dist && sha256sum "HomeGuardAI-${RELEASE_TAG}.apk" > "HomeGuardAI-${RELEASE_TAG}.sha256")
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release create "$RELEASE_TAG" \
+            "dist/HomeGuardAI-${RELEASE_TAG}.apk" \
+            "dist/HomeGuardAI-${RELEASE_TAG}.sha256" \
+            --title "HomeGuard AI $RELEASE_TAG" \
+            --notes "Signed Android release. Download and install only on devices you own. Android prompts before installing. See source README for supported features."
+      - name: Clean signing key
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/giamsat-release.jks"
