@@ -48,6 +48,7 @@ class SignalingClient(
     }
 
     fun close() {
+        socket?.send(JSONObject().put("type", "leave").toString())
         socket?.close(1000, "Stopped by device owner")
         socket = null
         client.dispatcher.executorService.shutdown()

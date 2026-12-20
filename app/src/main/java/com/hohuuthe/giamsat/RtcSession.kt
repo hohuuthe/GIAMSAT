@@ -339,6 +339,14 @@ class RtcSession(private val context: Context) {
             "ready" -> postStatus("Sẵn sàng, đang chờ thiết bị thứ hai...")
             "peer-joined" -> if (role == "station") makeOffer()
             "peer-left" -> postStatus("Thiết bị xem đã ngắt kết nối")
+            "session-ended" -> if (role == "viewer") {
+                main.post {
+                    if (active && !disposed) {
+                        stop()
+                        status = "Camera Station đã kết thúc phiên chia sẻ"
+                    }
+                }
+            }
             "offer" -> if (role == "viewer") receiveSdp(message, SessionDescription.Type.OFFER)
             "answer" -> if (role == "station") receiveSdp(message, SessionDescription.Type.ANSWER)
             "candidate" -> {

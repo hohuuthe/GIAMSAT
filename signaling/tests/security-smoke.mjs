@@ -40,10 +40,10 @@ try {
   await rejected("station"); // Only one Station per token.
   const viewer = await open("viewer");
   await rejected("viewer"); // Only one Viewer per token.
-  const closeViewer = waitForClose(viewer);
-  station.close(1000, "Station owner stopped sharing");
-  await closeViewer;
-  console.log("PASS: Viewer-before-station, duplicate role and Station-stop revocation protections");
+  const closed = waitForClose(viewer);
+  station.send(JSON.stringify({ type: "leave" }));
+  await closed;
+  console.log("PASS: Viewer-before-station, duplicate role and explicit Station-stop revocation");
 } finally {
   for (const ws of sockets) { try { ws.close(); } catch {} }
 }

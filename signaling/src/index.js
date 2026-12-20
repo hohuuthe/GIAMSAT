@@ -76,6 +76,24 @@ export class SignalingRoom {
     try { body = JSON.parse(message); } catch { return; }
     if (!body || typeof body !== "object") return;
     const type = body.type;
+    if (type === "leave") {
+      // An explicit owner STOP must revoke the viewer immediately, even if a
+      // network close event is delayed by WebSocket hibernation.
+      if (attachment.role === "station") {
+        const viewer = this.find("viewer");
+        if (viewer) {
+          try { viewer.send(JSON.stringify({ type: "session-ended" })); } catch {}
+          try { viewer.close(1000, "Station ended the session"); } catch {}
+        }
+      } else {
+        const station = this.find("station");
+        if (station) {
+          try { station.send(JSON.stringify({ type: "peer-left" })); } catch {}
+        }
+      }
+      try { ws.close(1000, "Session left"); } catch {}
+      return;
+    }
     if (!["offer", "answer", "candidate"].includes(type)) return;
     if (type === "offer" && attachment.role !== "station") return;
     if (type === "answer" && attachment.role !== "viewer") return;
@@ -90,7 +108,11 @@ export class SignalingRoom {
   webSocketClose(ws, code, reason, wasClean) {
     const role = ws.deserializeAttachment()?.role;
     if (role === "station") {
-      this.find("viewer")?.close(1000, "Station stopped sharing");
+      const viewer = this.find("viewer");
+      if (viewer) {
+        try { viewer.send(JSON.stringify({ type: "session-ended" })); } catch {}
+        try { viewer.close(1000, "Station stopped sharing"); } catch {}
+      }
     } else if (role === "viewer") {
       this.find("station")?.send(JSON.stringify({ type: "peer-left" }));
     }
