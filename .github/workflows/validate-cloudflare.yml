@@ -1,0 +1,30 @@
+name: Validate Cloudflare Worker
+on:
+  push:
+    paths:
+      - "wrangler.toml"
+      - "signaling/**"
+      - ".github/workflows/validate-cloudflare.yml"
+  pull_request:
+    paths:
+      - "wrangler.toml"
+      - "signaling/**"
+      - ".github/workflows/validate-cloudflare.yml"
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check syntax
+        run: node --check signaling/src/index.js
+      - name: Install Wrangler
+        run: npm install --prefix signaling --no-audit --no-fund
+      - name: Validate bundle from repository root
+        run: ./signaling/node_modules/.bin/wrangler deploy --config wrangler.toml --dry-run --outdir .wrangler-check
