@@ -1,20 +1,31 @@
-# HomeGuard AI — GIAMSAT
+# HomeGuard AI – GIAMSAT
 
-Ứng dụng Android Native (Kotlin, Jetpack Compose) để tận dụng điện thoại Android cũ làm camera an ninh **có sự đồng ý và thông báo rõ ràng**.
+Ứng dụng Android Native (Kotlin + Jetpack Compose) tận dụng điện thoại Android cũ làm **camera an ninh có quyền truy cập minh bạch**.
 
-## Trạng thái dự án: 0.1.0 Starter
-- Một ứng dụng với hai chế độ **Camera Station** và **Controller**.
-- Camera Station: xem trước camera cục bộ, đổi camera trước/sau và xin quyền camera.
-- Controller hiện là màn hình giới thiệu; chưa có điều khiển từ xa hay WebRTC.
-- Kiểm tra phiên bản từ **GitHub Releases**, cho phép tự tải APK mới khi được bật; Android yêu cầu xác nhận cài đặt.
-- GitHub Actions biên dịch **APK debug** khi push lên nhánh `main`.
+## Giai đoạn 0.2.0 – QR pairing + WebRTC MVP
 
-### Chạy thử
-1. Mở source bằng Android Studio và đồng bộ Gradle (JDK 17, Android SDK 35).
-2. Cài debug APK trên Android API 26+.
-3. Chọn Camera Station và cấp quyền camera để xem trước.
-4. Tại tab Actions, lấy file APK trong Artifacts sau khi workflow build thành công.
+- Hai chế độ trong cùng một ứng dụng: **Camera Station** (điện thoại cũ) và **Controller** (điện thoại xem).
+- Camera Station tạo mã phiên ngẫu nhiên 128-bit và hiển thị QR code.
+- Controller quét mã và nhận video qua WebRTC khi có kết nối signaling và ICE thành công.
+- Chỉ **một máy xem** mỗi phiên; mã cho phép ghép nối trong **10 phút**.
+- Chủ thiết bị cũ **tự bật** phiên giám sát camera, có nút dừng; ứng dụng **dừng camera khi không còn hiển thị**.
+- Không bật microphone, chia sẻ màn hình, thu hình bí mật hoặc chạy nền trong phiên bản này.
+- Kiểm tra GitHub Releases; cho phép tự tải APK mới khi người dùng bật tùy chọn (cài đặt phải xác nhận qua Android).
 
-Xem `docs/ROADMAP.md` và `docs/RELEASES.md` để biết tiến độ và hướng dẫn phát hành.
+## Trạng thái
 
-**Riêng tư:** Không bí mật bật camera, micro, chia sẻ màn hình; không thu hình không có sự đồng ý; không cài đặt APK âm thầm.
+**Đã biên dịch thành công APK debug** trên GitHub Actions; chưa kiểm thử liên thiết bị thực tế. **Backend signaling chưa được triển khai trên Cloudflare**, nên chỉ cài APK là chưa đủ để kết nối hai điện thoại qua Internet. Chưa có TURN server, vì vậy một số mạng di động/NAT sẽ chưa kết nối được.
+
+## Cài thử
+
+1. Vào **Actions → Build Android debug APK**, chọn lượt build thành công, tải **HomeGuardAI-debug-apk** trong Artifacts (giải nén ZIP để lấy APK).
+2. Triển khai backend theo [signaling/README.md](signaling/README.md), hoặc vào GitHub Actions chạy **Deploy WebRTC signaling Worker** sau khi đã đặt 2 secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`.
+3. Trên cả hai điện thoại nhập cùng URL `https://<tên-worker>.workers.dev`.
+4. Trên Camera Station: cấp quyền camera, nhấn **Bắt đầu chia sẻ camera**.
+5. Trên Controller: quét mã QR, nhấn **Xem camera trực tiếp**.
+
+Tham khảo thêm [hướng dẫn thiết lập](docs/WEBRTC_SETUP.md), [lộ trình](docs/ROADMAP.md) và [hướng dẫn bản phát hành](docs/RELEASES.md).
+
+## Lưu ý bảo mật
+
+Mã QR là bí mật ghép nối tạm thời. Phiên bản MVP chưa có đăng nhập tài khoản, TURN server, bản ghi nhật ký đầy đủ hay cơ chế ghép nối thiết bị lâu dài. Không sử dụng làm hệ thống an ninh quan trọng cho đến khi được kiểm thử, bảo mật và triển khai backend chính thức.
