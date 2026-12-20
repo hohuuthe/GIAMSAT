@@ -63,9 +63,10 @@ class MonitoringService : Service() {
             } else {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 startForeground(NOTIFICATION_ID, buildNotification(microphone), foregroundType)
             } else {
+                // Camera/microphone FGS type constants were added in Android 11.
                 startForeground(NOTIFICATION_ID, buildNotification(microphone))
             }
             StationRuntime.started(this, server, token, microphone)
