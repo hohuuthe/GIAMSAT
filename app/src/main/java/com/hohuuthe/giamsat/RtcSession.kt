@@ -67,7 +67,7 @@ class RtcSession(private val context: Context) {
         }
     }
 
-    private fun setStatus(message: String) { main.post { if (!disposed) status = message } }
+    private fun postStatus(message: String) { main.post { if (!disposed) status = message } }
 
     fun start(serverUrl: String, token: String, asRole: String) {
         if (active || disposed) return
@@ -90,7 +90,7 @@ class RtcSession(private val context: Context) {
             peer = factory?.createPeerConnection(config, object : PeerConnection.Observer {
                 override fun onSignalingChange(state: PeerConnection.SignalingState?) {}
                 override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
-                    setStatus("WebRTC: " + (state?.name ?: "UNKNOWN"))
+                    postStatus("WebRTC: " + (state?.name ?: "UNKNOWN"))
                 }
                 override fun onIceConnectionReceivingChange(receiving: Boolean) {}
                 override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {}
@@ -124,7 +124,7 @@ class RtcSession(private val context: Context) {
             val thisGeneration = ++generation
             socket = SignalingClient({ message ->
                 if (active && generation == thisGeneration) handleSignal(message)
-            }, { message -> if (active && generation == thisGeneration) setStatus(message) })
+            }, { message -> if (active && generation == thisGeneration) postStatus(message) })
             socket?.connect(serverUrl, token, asRole)
             status = "Đang kết nối đến máy chủ..."
         } catch (e: Exception) {
@@ -189,9 +189,9 @@ class RtcSession(private val context: Context) {
 
     private fun handleSignal(message: JSONObject) {
         when (message.optString("type")) {
-            "ready" -> setStatus("Sẵn sàng, đang chờ thiết bị thứ hai...")
+            "ready" -> postStatus("Sẵn sàng, đang chờ thiết bị thứ hai...")
             "peer-joined" -> if (role == "station") makeOffer()
-            "peer-left" -> setStatus("Thiết bị xem đã ngắt kết nối")
+            "peer-left" -> postStatus("Thiết bị xem đã ngắt kết nối")
             "offer" -> if (role == "viewer") receiveSdp(message, SessionDescription.Type.OFFER)
             "answer" -> if (role == "station") receiveSdp(message, SessionDescription.Type.ANSWER)
             "candidate" -> {
@@ -211,7 +211,7 @@ class RtcSession(private val context: Context) {
             override fun onCreateSuccess(sdp: SessionDescription?) {
                 if (sdp != null) sendLocalSdp(sdp, "offer")
             }
-            override fun onCreateFailure(error: String?) { setStatus("Lỗi tạo offer: " + error) }
+            override fun onCreateFailure(error: String?) { postStatus("Lỗi tạo offer: " + error) }
         }, MediaConstraints())
     }
 
@@ -231,12 +231,12 @@ class RtcSession(private val context: Context) {
                             if (sdp != null) sendLocalSdp(sdp, "answer")
                         }
                         override fun onCreateFailure(error: String?) {
-                            setStatus("Lỗi tạo answer: " + error)
+                            postStatus("Lỗi tạo answer: " + error)
                         }
                     }, MediaConstraints())
                 }
             }
-            override fun onSetFailure(error: String?) { setStatus("SDP không hợp lệ: " + error) }
+            override fun onSetFailure(error: String?) { postStatus("SDP không hợp lệ: " + error) }
         }, SessionDescription(type, value))
     }
 
@@ -245,7 +245,7 @@ class RtcSession(private val context: Context) {
             override fun onSetSuccess() {
                 socket?.send(JSONObject().put("type", type).put("sdp", sdp.description))
             }
-            override fun onSetFailure(error: String?) { setStatus("Lỗi local SDP: " + error) }
+            override fun onSetFailure(error: String?) { postStatus("Lỗi local SDP: " + error) }
         }, sdp)
     }
 
