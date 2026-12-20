@@ -41,3 +41,11 @@ URL này là endpoint máy chủ, **không phải giao diện website**. Truy c�
 - Chưa xem được video giữa hai mạng: lỗi có thể do STUN/NAT cần TURN, không liên quan tới deploy Worker.
 
 Không đưa API token, mật khẩu, khóa TURN hoặc bất kỳ thông tin nhạy cảm nào vào repository.
+
+
+## Giai đoạn WebRTC 0.3.0 - đồng bộ với Worker URL đã xác nhận
+- Địa chỉ do chủ dự án cung cấp: `https://congviec.huuthe87.workers.dev`.
+- Vì tên Worker phải tương ứng với hostname, `wrangler.toml` (gốc và signaling/) đã đổi `name = "congviec"`.
+- Health của bản máy chủ mới trả thêm `"protocol":"0.3.0"`. Kiểm tra `/health` sau khi deployment.
+- Nếu vẫn chỉ thấy `{"service":"giamsat-signaling","status":"ok"}` thì Worker **chưa nhận bản mã mới**. Cần chạy lại Cloudflare Builds trên nhánh main rồi kiểm tra endpoint.
+- Nếu `congviec` vốn phục vụ ứng dụng quản lý công việc khác, hãy tách Worker sang tên riêng và đổi đồng thời địa chỉ ứng dụng; không cho hai dự án độc lập ghi đè nhau.

@@ -1,6 +1,6 @@
 # Cloudflare Workers Builds deploys GIAMSAT from the repository root.
 # This is an API Worker, not a static HTML/CSS/JS website.
-name = "giamsat-signaling"
+name = "congviec"
 main = "signaling/src/index.js"
 compatibility_date = "2026-10-01"
 workers_dev = true

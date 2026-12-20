@@ -8,7 +8,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/health") {
-      return Response.json({ service: "giamsat-signaling", status: "ok" });
+      return Response.json({ service: "giamsat-signaling", status: "ok", protocol: "0.3.0" });
     }
     const match = /^\/ws\/([A-Za-z0-9_-]{22})\/(station|viewer)$/.exec(url.pathname);
     if (!match || request.method !== "GET" ||
