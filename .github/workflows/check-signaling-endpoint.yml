@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - ".github/workflows/check-signaling-endpoint.yml"
+      - "signaling/tests/**"
   workflow_dispatch:
 
 jobs:
@@ -24,21 +25,14 @@ jobs:
         run: |
           set -euo pipefail
           URL="https://congviec.huuthe87.workers.dev/health"
-          echo "Checking public /health endpoint ..."
-          body=$(curl --fail --silent --show-error --location --max-time 15 --retry 2 "$URL") || {
-            echo "::error::Could not fetch $URL"
-            exit 1
-          }
-          echo "Health response: $body"
+          body=$(curl --fail --silent --show-error --location --max-time 15 --retry 2 "$URL")
           RESPONSE="$body" python3 - <<'PY'
-          import os, json, sys
-          try:
-              body = json.loads(os.environ["RESPONSE"])
-              assert body.get("service") == "giamsat-signaling" and body.get("status") == "ok"
-          except (ValueError, KeyError, AssertionError):
-              print("::error::Wrong or missing service! Expected giamsat-signaling / ok")
-              sys.exit(1)
-          print("PASS: This is the expected GIAMSAT WebRTC signaling Worker.")
+          import os, json
+          body = json.loads(os.environ["RESPONSE"])
+          assert body.get("service") == "giamsat-signaling" and body.get("status") == "ok", body
+          print("PASS: Live GIAMSAT signaling /health endpoint")
           PY
-      - name: Verify WebSocket station / viewer and SDP / ICE relay
+      - name: Verify WebSocket offer answer ICE relay
         run: node signaling/tests/verify-live.mjs
+      - name: Verify pairing limits and disconnection
+        run: node signaling/tests/security-smoke.mjs
