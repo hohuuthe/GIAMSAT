@@ -206,7 +206,7 @@ class RtcSession(private val context: Context) {
             override fun onStop() {
                 main.post {
                     if (active && role == "station" && sharingScreen) {
-                        StationRuntime.requestStop(context)
+                        context.stopService(Intent(context, MonitoringService::class.java))
                     }
                 }
             }

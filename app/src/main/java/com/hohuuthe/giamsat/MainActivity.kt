@@ -1,6 +1,8 @@
 package com.hohuuthe.giamsat
 
 import android.Manifest
+import android.app.Activity
+import android.media.projection.MediaProjectionManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -65,6 +67,8 @@ private fun HomeGuardScreen() {
     var useMicrophone by remember { mutableStateOf(false) }
     var autoDownload by remember { mutableStateOf(UpdateScheduler.isAutoDownloadEnabled(context)) }
     var updateStatus by remember { mutableStateOf("Chưa kiểm tra bản cập nhật") }
+    var screenStatus by remember { mutableStateOf("") }
+    val currentToken = if (stationActive) StationRuntime.token else pendingCode
 
     val requestCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         cameraGranted = it
@@ -79,6 +83,20 @@ private fun HomeGuardScreen() {
     val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         result.contents?.let { viewerCode = it.trim() }
     }
+    val screenConsentRequest = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            context.getSharedPreferences("signaling", Context.MODE_PRIVATE).edit()
+                .putString("server", server.trim()).apply()
+            screenStatus = "Quyền chia sẻ màn hình đã được chấp thuận cho phiên này"
+            StationRuntime.requestStart(
+                context, server.trim(), currentToken, false, result.data
+            )
+        } else {
+            screenStatus = "Đã hủy chia sẻ màn hình"
+        }
+    }
 
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -91,17 +109,15 @@ private fun HomeGuardScreen() {
     }
 
     val activeRtc: RtcSession? = if (mode == "station") stationRtc else viewerRtc
-    val currentToken = if (stationActive) StationRuntime.token else pendingCode
-
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("HomeGuard AI", style = MaterialTheme.typography.headlineMedium)
-        Text("GIAMSAT 0.3.0 • Theo dõi minh bạch, có thông báo đang giám sát",
+        Text("GIAMSAT 0.3.1 • Theo dõi minh bạch, có thông báo đang giám sát",
             style = MaterialTheme.typography.bodySmall)
         if (stationActive) {
-            Text("CAMERA ĐANG HOẠT ĐỘNG - thông báo Android luôn có nút DỪNG",
+            Text("ĐANG CHIA SẺ CAMERA/MÀN HÌNH - thông báo Android luôn có nút DỪNG",
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.titleMedium)
         }
@@ -126,7 +142,7 @@ private fun HomeGuardScreen() {
             Text("Máy chủ: " + server.trim(), style = MaterialTheme.typography.bodySmall)
 
             if (mode == "station") {
-                Text("Camera Station", style = MaterialTheme.typography.titleLarge)
+                Text("Camera Station / Chia sẻ màn hình", style = MaterialTheme.typography.titleLarge)
                 Text("Mã ghép nối chỉ dùng cho phiên giám sát này. Bật camera trước khi điện thoại điều khiển quét QR.")
                 Text(currentToken, style = MaterialTheme.typography.titleMedium)
                 val qr = remember(currentToken) { RoomCode.qrBitmap(currentToken) }
@@ -174,17 +190,37 @@ private fun HomeGuardScreen() {
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(if (stationStarting) "Đang bật phiên..." else "BẮT ĐẦU CHIA SẺ CAMERA") }
+                    OutlinedButton(
+                        enabled = notificationsGranted && !stationStarting &&
+                            server.trim().startsWith("https://"),
+                        onClick = {
+                            val mediaProjection = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
+                                as MediaProjectionManager
+                            screenConsentRequest.launch(mediaProjection.createScreenCaptureIntent())
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("CHIA SẺ MÀN HÌNH (cần xác nhận mỗi lần)") }
+                    Text("Android sẽ hiện hộp thoại để bạn chọn và cho phép chia sẻ màn hình. Không thể chia sẻ bí mật.",
+                        style = MaterialTheme.typography.bodySmall)
+                    if (screenStatus.isNotBlank()) Text(screenStatus,
+                        style = MaterialTheme.typography.bodySmall)
                 } else {
+                    Text("Chế độ: " + if (stationRtc?.sharingScreen == true) "CHIA SẺ MÀN HÌNH" else "CAMERA")
                     Text("Micro: " + if (stationRtc?.audioEnabled == true) "ĐANG BẬT" else "TẮT")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Cho phép người xem chuyển camera", modifier = Modifier.weight(1f))
-                        Switch(
-                            checked = stationRtc?.remoteSwitchAllowed ?: false,
-                            onCheckedChange = { stationRtc?.setRemoteCameraSwitchAllowed(it) }
-                        )
-                    }
-                    OutlinedButton(onClick = { stationRtc?.switchCamera() }) {
-                        Text("Đổi camera trước / sau trên máy cũ")
+                    if (stationRtc?.sharingScreen != true) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Cho phép người xem chuyển camera", modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = stationRtc?.remoteSwitchAllowed ?: false,
+                                onCheckedChange = { stationRtc?.setRemoteCameraSwitchAllowed(it) }
+                            )
+                        }
+                        OutlinedButton(onClick = { stationRtc?.switchCamera() }) {
+                            Text("Đổi camera trước / sau trên máy cũ")
+                        }
+                    } else {
+                        Text("Đang chia sẻ màn hình theo quyền MediaProjection của Android.",
+                            style = MaterialTheme.typography.bodySmall)
                     }
                     Button(
                         onClick = {
@@ -193,7 +229,7 @@ private fun HomeGuardScreen() {
                         },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                    ) { Text("DỪNG CAMERA VÀ MICRO NGAY") }
+                    ) { Text("DỪNG CHIA SẺ NGAY") }
                 }
                 if (StationRuntime.error.isNotBlank()) {
                     Text(StationRuntime.error, color = MaterialTheme.colorScheme.error)
@@ -227,9 +263,10 @@ private fun HomeGuardScreen() {
                             onCheckedChange = { viewerRtc.changeSpeakerOutput(it) })
                     }
                     Text("Pin camera: " + if (viewerRtc.remoteBattery < 0) "Đang chờ..." else (viewerRtc.remoteBattery.toString() + "%"))
+                    Text("Kiểu hình ảnh: " + if (viewerRtc.sharingScreen) "Màn hình" else "Camera")
                     Text("Micro thiết bị cũ: " + if (viewerRtc.audioEnabled) "đang chia sẻ" else "tắt")
                     Button(
-                        enabled = viewerRtc.remoteSwitchAllowed,
+                        enabled = viewerRtc.remoteSwitchAllowed && !viewerRtc.sharingScreen,
                         onClick = { viewerRtc.requestCameraSwitch() }
                     ) { Text("Yêu cầu đổi camera từ xa") }
                     Text("Chủ điện thoại cũ phải bật 'Cho phép người xem chuyển camera' trong phiên này.",
@@ -256,7 +293,7 @@ private fun HomeGuardScreen() {
             Text("Trạng thái: " + (activeRtc?.status ?: "Chưa bắt đầu"),
                 style = MaterialTheme.typography.bodyMedium)
             if (mode == "station" && stationActive) {
-                Text("Có thể chuyển ứng dụng sang nền. Camera tiếp tục truyền vì đã kích hoạt Foreground Service; thông báo hệ thống luôn có nút DỪNG.",
+                Text("Có thể chuyển ứng dụng sang nền sau khi bật phiên. Foreground Service giữ phiên đã cho phép; thông báo hệ thống luôn có nút DỪNG.",
                     style = MaterialTheme.typography.bodySmall)
             }
             TextButton(onClick = { if (mode == "viewer") viewerRtc.stop(); mode = "home" }) {

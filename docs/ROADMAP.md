@@ -1,6 +1,6 @@
 # HomeGuard AI - Roadmap and QA
 
-## 0.3.0 - Foreground monitoring MVP (source/CI testing, physical QA pending)
+## 0.3.1 - Foreground monitoring MVP (source/CI testing, physical QA pending)
 - [x] Cloudflare signaling active: https://congviec.huuthe87.workers.dev
 - [x] WebSocket pair handshake and SDP/ICE relay tested from GitHub Actions
 - [x] Session QR and temporary random pairing code
@@ -25,3 +25,10 @@
 - [ ] End-to-end device testing, security review, privacy policy, Android 14+ compliance audit.
 
 No hidden capture, silent remote microphone activation, covert screen sharing, or silent APK installation.
+
+## 0.3.1 screen sharing (explicit Android consent)
+- [x] User launches Android MediaProjection chooser and must approve EACH session.
+- [x] ScreenCapturerAndroid shares the selected display/app video over existing WebRTC track.
+- [x] mediaProjection FGS permission and visible stop notification; no hidden screen recording.
+- [x] User can stop session from app or notification; Android system projection stop also ends it.
+- [ ] Physically verify on Android 8-15 and across different manufacturers.
