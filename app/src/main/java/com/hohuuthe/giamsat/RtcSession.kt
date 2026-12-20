@@ -1,6 +1,8 @@
 package com.hohuuthe.giamsat
 
 import android.content.Context
+import android.content.Intent
+import android.media.projection.MediaProjection
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.os.Build
@@ -24,6 +26,7 @@ import androidx.compose.runtime.setValue
 import org.json.JSONObject
 import org.webrtc.Camera2Enumerator
 import org.webrtc.CameraVideoCapturer
+import org.webrtc.ScreenCapturerAndroid
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
 import org.webrtc.EglBase
@@ -51,6 +54,8 @@ class RtcSession(private val context: Context) {
         private set
     var audioEnabled by mutableStateOf(false)
         private set
+    var sharingScreen by mutableStateOf(false)
+        private set
     var speakerEnabled by mutableStateOf(true)
         private set
     var remoteSwitchAllowed by mutableStateOf(false)
@@ -67,6 +72,7 @@ class RtcSession(private val context: Context) {
     private var peer: PeerConnection? = null
     private var socket: SignalingClient? = null
     private var capturer: CameraVideoCapturer? = null
+    private var screenCapturer: ScreenCapturerAndroid? = null
     private var helper: SurfaceTextureHelper? = null
     private var source: VideoSource? = null
     private var local: VideoTrack? = null
@@ -99,7 +105,7 @@ class RtcSession(private val context: Context) {
 
     private fun postStatus(message: String) { main.post { if (!disposed) status = message } }
 
-    fun start(serverUrl: String, token: String, asRole: String, withMicrophone: Boolean = false) {
+    fun start(serverUrl: String, token: String, asRole: String, withMicrophone: Boolean = false, screenConsent: Intent? = null) {
         if (active || disposed) return
         if (!RoomCode.valid(token)) { status = "Mã ghép nối không hợp lệ"; return }
         if (!serverUrl.trim().startsWith("https://") && !serverUrl.trim().startsWith("wss://")) {
@@ -153,7 +159,7 @@ class RtcSession(private val context: Context) {
             })
             if (peer == null) error("Không thể khởi tạo PeerConnection")
             if (asRole == "station") {
-                startCamera()
+                if (screenConsent != null) startScreenCapture(screenConsent) else startCamera()
                 if (withMicrophone) startAudio()
                 dataChannel = peer?.createDataChannel("giamsat-chat", DataChannel.Init())
                 dataChannel?.let { registerDataChannel(it) }
@@ -192,6 +198,37 @@ class RtcSession(private val context: Context) {
         peer?.addTrack(track, listOf("giamsat-video"))
         localRenderer?.let { track.addSink(it) }
         capture.startCapture(640, 480, 15)
+    }
+
+    private fun startScreenCapture(screenConsent: Intent) {
+        // The MediaProjection intent must be freshly approved for this exact session.
+        val callback = object : MediaProjection.Callback() {
+            override fun onStop() {
+                main.post {
+                    if (active && role == "station" && sharingScreen) {
+                        StationRuntime.requestStop(context)
+                    }
+                }
+            }
+        }
+        val capture = ScreenCapturerAndroid(screenConsent, callback)
+        screenCapturer = capture
+        val screenSource = factory?.createVideoSource(true) ?: error("Không tạo được video source cho màn hình")
+        source = screenSource
+        val surfaceHelper = SurfaceTextureHelper.create("GIAMSAT-Screen", egl.eglBaseContext)
+        helper = surfaceHelper
+        capture.initialize(surfaceHelper, context, screenSource.capturerObserver)
+        val track = factory?.createVideoTrack("screen-video", screenSource)
+            ?: error("Không tạo được video track cho màn hình")
+        local = track
+        peer?.addTrack(track, listOf("giamsat-screen"))
+        localRenderer?.let { track.addSink(it) }
+        val metrics = context.resources.displayMetrics
+        val w = metrics.widthPixels.coerceAtLeast(320)
+        val h = metrics.heightPixels.coerceAtLeast(320)
+        val scale = (1280f / maxOf(w, h)).coerceAtMost(1f)
+        sharingScreen = true
+        capture.startCapture((w * scale).toInt().coerceAtLeast(320), (h * scale).toInt().coerceAtLeast(320), 12)
     }
 
     private fun startAudio() {
@@ -247,6 +284,7 @@ class RtcSession(private val context: Context) {
                 }
             }
             "station-status" -> if (role == "viewer") {
+                sharingScreen = json.optBoolean("screenSharing", false)
                 remoteBattery = json.optInt("battery", -1)
                 remoteSwitchAllowed = json.optBoolean("remoteSwitchAllowed", false)
                 frontFacing = json.optBoolean("frontFacing", false)
@@ -351,7 +389,7 @@ class RtcSession(private val context: Context) {
     }
 
     fun switchCamera() {
-        if (role != "station") return
+        if (role != "station" || sharingScreen) return
         capturer?.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
             override fun onCameraSwitchDone(isFrontCamera: Boolean) {
                 main.post {
@@ -371,6 +409,7 @@ class RtcSession(private val context: Context) {
         val capacity = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
         sendData(JSONObject().put("type", "station-status")
             .put("battery", if (capacity in 0..100) capacity else -1)
+            .put("screenSharing", sharingScreen)
             .put("frontFacing", frontFacing)
             .put("remoteSwitchAllowed", remoteSwitchAllowed)
             .put("microphone", audioEnabled))
@@ -492,6 +531,10 @@ class RtcSession(private val context: Context) {
         try { capturer?.stopCapture() } catch (_: Exception) {}
         try { capturer?.dispose() } catch (_: Exception) {}
         capturer = null
+        try { screenCapturer?.stopCapture() } catch (_: Exception) {}
+        try { screenCapturer?.dispose() } catch (_: Exception) {}
+        screenCapturer = null
+        sharingScreen = false
         helper?.dispose(); helper = null
         peer?.close(); peer?.dispose(); peer = null
         local?.dispose(); local = null
