@@ -224,7 +224,7 @@ private fun HomeGuardScreen() {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Phát âm thanh", modifier = Modifier.weight(1f))
                         Switch(checked = viewerRtc.speakerEnabled,
-                            onCheckedChange = { viewerRtc.setSpeakerEnabled(it) })
+                            onCheckedChange = { viewerRtc.changeSpeakerOutput(it) })
                     }
                     Text("Pin camera: " + if (viewerRtc.remoteBattery < 0) "Đang chờ..." else (viewerRtc.remoteBattery.toString() + "%"))
                     Text("Micro thiết bị cũ: " + if (viewerRtc.audioEnabled) "đang chia sẻ" else "tắt")

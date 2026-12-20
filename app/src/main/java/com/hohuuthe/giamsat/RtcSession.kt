@@ -203,7 +203,7 @@ class RtcSession(private val context: Context) {
         }
     }
 
-    fun setSpeakerEnabled(enabled: Boolean) {
+    fun changeSpeakerOutput(enabled: Boolean) {
         if (role != "viewer") return
         speakerEnabled = enabled
         incomingAudio?.setEnabled(enabled)
