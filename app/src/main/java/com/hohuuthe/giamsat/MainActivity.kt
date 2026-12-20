@@ -41,7 +41,7 @@ private fun HomeGuardScreen() {
     var mode by remember { mutableStateOf("home") }
     var server by remember {
         mutableStateOf(context.getSharedPreferences("signaling", 0)
-            .getString("server", "https://YOUR-WORKER.workers.dev") ?: "")
+            .getString("server", "https://congviec.huuthe87.workers.dev")?.takeUnless { it.contains("YOUR-WORKER") } ?: "https://congviec.huuthe87.workers.dev")
     }
     val stationCode = remember { RoomCode.generate() }
     var viewerCode by remember { mutableStateOf("") }
@@ -71,7 +71,7 @@ private fun HomeGuardScreen() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("HomeGuard AI", style = MaterialTheme.typography.headlineMedium)
-        Text("Thử nghiệm 0.2.0 • WebRTC chỉ chạy khi mở ứng dụng", style = MaterialTheme.typography.bodySmall)
+        Text("Thử nghiệm 0.2.1 • WebRTC chỉ chạy khi mở ứng dụng", style = MaterialTheme.typography.bodySmall)
         if (mode == "home") {
             Text("Chọn vai trò cho điện thoại này")
             Button(onClick = { mode = "station" }, modifier = Modifier.fillMaxWidth()) {

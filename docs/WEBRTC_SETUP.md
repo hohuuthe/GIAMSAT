@@ -1,7 +1,7 @@
-# Setup GIAMSAT WebRTC MVP (0.2.0)
+# Setup GIAMSAT WebRTC MVP (0.2.1)
 
-1. Deploy the signaling service under `signaling/` using the README there. Requires your own Cloudflare account.
-2. Copy the resulting `https://<worker>.workers.dev` URL.
+1. A deployed signaling service was confirmed healthy on 2026-12-20: `https://congviec.huuthe87.workers.dev/health` responds `{"service":"giamsat-signaling","status":"ok"}`.
+2. The Android app defaults to `https://congviec.huuthe87.workers.dev` on both devices. For a new Cloudflare account/Worker follow [signaling/README.md](../signaling/README.md).
 3. Build and install the same Android APK on two **owned** devices (Android 8+).
 4. On the old phone choose Camera Station, paste server URL, allow camera, and click "Bắt đầu chia sẻ camera".
 5. While the Camera Station app remains visible, scan its QR from Controller using the new phone.

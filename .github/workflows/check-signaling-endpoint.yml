@@ -39,3 +39,5 @@ jobs:
               sys.exit(1)
           print("PASS: This is the expected GIAMSAT WebRTC signaling Worker.")
           PY
+      - name: Verify WebSocket station / viewer and SDP / ICE relay
+        run: node signaling/tests/verify-live.mjs

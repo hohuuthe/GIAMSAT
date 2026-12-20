@@ -2,7 +2,7 @@
 
 Ứng dụng Android Native (Kotlin + Jetpack Compose) tận dụng điện thoại Android cũ làm **camera an ninh có quyền truy cập minh bạch**.
 
-## Giai đoạn 0.2.0 – QR pairing + WebRTC MVP
+## Giai đoạn 0.2.1 – QR pairing + WebRTC MVP
 
 - Hai chế độ trong cùng một ứng dụng: **Camera Station** (điện thoại cũ) và **Controller** (điện thoại xem).
 - Camera Station tạo mã phiên ngẫu nhiên 128-bit và hiển thị QR code.
@@ -14,13 +14,13 @@
 
 ## Trạng thái
 
-**Đã biên dịch thành công APK debug** trên GitHub Actions; chưa kiểm thử liên thiết bị thực tế. **Backend signaling chưa được triển khai trên Cloudflare**, nên chỉ cài APK là chưa đủ để kết nối hai điện thoại qua Internet. Chưa có TURN server, vì vậy một số mạng di động/NAT sẽ chưa kết nối được.
+**Đã biên dịch thành công APK debug** trên GitHub Actions; chưa kiểm thử liên thiết bị thực tế. **Backend signaling đã hoạt động** tại `https://congviec.huuthe87.workers.dev` (endpoint `/health` được xác minh bằng GitHub Actions). APK 0.2.1 dùng địa chỉ này làm máy chủ mặc định. Máy chủ vẫn cần kiểm thử phiên signaling WebSocket và thiết bị thực. Chưa có TURN server, vì vậy một số mạng di động/NAT sẽ chưa kết nối được.
 
 ## Cài thử
 
 1. Vào **Actions → Build Android debug APK**, chọn lượt build thành công, tải **HomeGuardAI-debug-apk** trong Artifacts (giải nén ZIP để lấy APK).
-2. Triển khai backend theo [signaling/README.md](signaling/README.md), hoặc vào GitHub Actions chạy **Deploy WebRTC signaling Worker** sau khi đã đặt 2 secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`.
-3. Trên cả hai điện thoại nhập cùng URL `https://<tên-worker>.workers.dev`.
+2. Máy chủ Cloudflare đã triển khai: `https://congviec.huuthe87.workers.dev`. Chỉ cần thay URL nếu chuyển server sang địa chỉ khác.
+3. Trên cả hai điện thoại xác nhận địa chỉ máy chủ mặc định là `https://congviec.huuthe87.workers.dev`.
 4. Trên Camera Station: cấp quyền camera, nhấn **Bắt đầu chia sẻ camera**.
 5. Trên Controller: quét mã QR, nhấn **Xem camera trực tiếp**.
 
