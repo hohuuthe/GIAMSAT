@@ -1,6 +1,12 @@
 package com.hohuuthe.giamsat
 
 import android.content.Context
+import android.os.BatteryManager
+import androidx.compose.runtime.mutableStateListOf
+import java.nio.ByteBuffer
+import org.webrtc.AudioSource
+import org.webrtc.AudioTrack
+import org.webrtc.DataChannel
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
@@ -26,7 +32,7 @@ import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 
-/** Owner-started and owner-stopped session. No microphone, screen capture or background service. */
+/** Consent-based video session. A visible Android foreground service owns the Station session. */
 class RtcSession(private val context: Context) {
     var status by mutableStateOf("Chưa kết nối")
         private set
@@ -34,6 +40,17 @@ class RtcSession(private val context: Context) {
         private set
     var role by mutableStateOf("")
         private set
+    var audioEnabled by mutableStateOf(false)
+        private set
+    var speakerEnabled by mutableStateOf(true)
+        private set
+    var remoteSwitchAllowed by mutableStateOf(false)
+        private set
+    var frontFacing by mutableStateOf(false)
+        private set
+    var remoteBattery by mutableStateOf(-1)
+        private set
+    val chatHistory = mutableStateListOf<String>()
 
     val egl: EglBase = EglBase.create()
     private val main = Handler(Looper.getMainLooper())
@@ -45,6 +62,10 @@ class RtcSession(private val context: Context) {
     private var source: VideoSource? = null
     private var local: VideoTrack? = null
     private var remote: VideoTrack? = null
+    private var micSource: AudioSource? = null
+    private var micTrack: AudioTrack? = null
+    private var incomingAudio: AudioTrack? = null
+    private var dataChannel: DataChannel? = null
     private var localRenderer: SurfaceViewRenderer? = null
     private var remoteRenderer: SurfaceViewRenderer? = null
     private val waitingIce = mutableListOf<IceCandidate>()
@@ -69,7 +90,7 @@ class RtcSession(private val context: Context) {
 
     private fun postStatus(message: String) { main.post { if (!disposed) status = message } }
 
-    fun start(serverUrl: String, token: String, asRole: String) {
+    fun start(serverUrl: String, token: String, asRole: String, withMicrophone: Boolean = false) {
         if (active || disposed) return
         if (!RoomCode.valid(token)) { status = "Mã ghép nối không hợp lệ"; return }
         if (!serverUrl.trim().startsWith("https://") && !serverUrl.trim().startsWith("wss://")) {
@@ -106,20 +127,30 @@ class RtcSession(private val context: Context) {
                 override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) {}
                 override fun onAddStream(stream: MediaStream?) {}
                 override fun onRemoveStream(stream: MediaStream?) {}
-                override fun onDataChannel(channel: org.webrtc.DataChannel?) {}
+                override fun onDataChannel(channel: org.webrtc.DataChannel?) {
+                    if (channel != null) registerDataChannel(channel)
+                }
                 override fun onRenegotiationNeeded() {}
                 override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
                     val track = receiver?.track()
                     if (track is VideoTrack) attachRemote(track)
+                    if (track is AudioTrack) attachRemoteAudio(track)
                 }
                 override fun onTrack(transceiver: RtpTransceiver?) {
                     val track = transceiver?.receiver?.track()
                     if (track is VideoTrack) attachRemote(track)
+                    if (track is AudioTrack) attachRemoteAudio(track)
                 }
             })
             if (peer == null) error("Không thể khởi tạo PeerConnection")
-            if (asRole == "station") startCamera()
+            if (asRole == "station") {
+                startCamera()
+                if (withMicrophone) startAudio()
+                dataChannel = peer?.createDataChannel("giamsat-chat", DataChannel.Init())
+                dataChannel?.let { registerDataChannel(it) }
+            }
             active = true
+            audioEnabled = asRole == "station" && withMicrophone
             role = asRole
             val thisGeneration = ++generation
             socket = SignalingClient({ message ->
@@ -152,6 +183,122 @@ class RtcSession(private val context: Context) {
         peer?.addTrack(track, listOf("giamsat-video"))
         localRenderer?.let { track.addSink(it) }
         capture.startCapture(640, 480, 15)
+    }
+
+    private fun startAudio() {
+        val newSource = factory?.createAudioSource(MediaConstraints())
+            ?: error("Không khởi tạo được micro")
+        micSource = newSource
+        val audio = factory?.createAudioTrack("station-mic", newSource)
+            ?: error("Không khởi tạo được luồng micro")
+        micTrack = audio
+        peer?.addTrack(audio, listOf("giamsat-audio"))
+    }
+
+    private fun attachRemoteAudio(track: AudioTrack) {
+        main.post {
+            if (disposed || !active) return@post
+            incomingAudio = track
+            track.setEnabled(speakerEnabled)
+        }
+    }
+
+    fun setSpeakerEnabled(enabled: Boolean) {
+        if (role != "viewer") return
+        speakerEnabled = enabled
+        incomingAudio?.setEnabled(enabled)
+    }
+
+    private fun registerDataChannel(channel: DataChannel) {
+        dataChannel = channel
+        channel.registerObserver(object : DataChannel.Observer {
+            override fun onBufferedAmountChange(previousAmount: Long) {}
+            override fun onStateChange() {
+                if (channel.state() == DataChannel.State.OPEN && role == "station") {
+                    sendStationStatus()
+                }
+            }
+            override fun onMessage(buffer: DataChannel.Buffer) {
+                if (buffer.binary) return
+                val data = ByteArray(buffer.data.remaining())
+                buffer.data.get(data)
+                val json = try { JSONObject(String(data, Charsets.UTF_8)) } catch (_: Exception) { return }
+                main.post { if (active && !disposed) handleDataMessage(json) }
+            }
+        })
+    }
+
+    private fun handleDataMessage(json: JSONObject) {
+        when (json.optString("type")) {
+            "chat" -> {
+                val text = json.optString("text").take(500)
+                if (text.isNotBlank()) {
+                    chatHistory.add("Thiết bị kia: " + text)
+                    if (chatHistory.size > 50) chatHistory.removeAt(0)
+                }
+            }
+            "station-status" -> if (role == "viewer") {
+                remoteBattery = json.optInt("battery", -1)
+                remoteSwitchAllowed = json.optBoolean("remoteSwitchAllowed", false)
+                frontFacing = json.optBoolean("frontFacing", false)
+                audioEnabled = json.optBoolean("microphone", false)
+            }
+            "switch-camera" -> if (role == "station" && remoteSwitchAllowed) switchCamera()
+        }
+    }
+
+    private fun sendData(json: JSONObject): Boolean {
+        val open = dataChannel?.takeIf { it.state() == DataChannel.State.OPEN } ?: return false
+        return open.send(DataChannel.Buffer(ByteBuffer.wrap(json.toString().toByteArray(Charsets.UTF_8)), false))
+    }
+
+    fun sendMessage(value: String): Boolean {
+        val text = value.trim().take(500)
+        if (text.isEmpty()) return false
+        if (!sendData(JSONObject().put("type", "chat").put("text", text))) {
+            status = "Tin nhắn chưa gửi: WebRTC chưa kết nối"
+            return false
+        }
+        chatHistory.add("Tôi: " + text)
+        if (chatHistory.size > 50) chatHistory.removeAt(0)
+        return true
+    }
+
+    fun requestCameraSwitch(): Boolean {
+        if (role != "viewer" || !remoteSwitchAllowed) return false
+        return sendData(JSONObject().put("type", "switch-camera"))
+    }
+
+    fun setRemoteCameraSwitchAllowed(allowed: Boolean) {
+        if (role != "station") return
+        remoteSwitchAllowed = allowed
+        sendStationStatus()
+    }
+
+    fun switchCamera() {
+        if (role != "station") return
+        capturer?.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
+            override fun onCameraSwitchDone(isFrontCamera: Boolean) {
+                main.post {
+                    frontFacing = isFrontCamera
+                    sendStationStatus()
+                }
+            }
+            override fun onCameraSwitchError(errorDescription: String?) {
+                postStatus("Không đổi được camera: " + (errorDescription ?: "không hỗ trợ"))
+            }
+        })
+    }
+
+    private fun sendStationStatus() {
+        if (role != "station") return
+        val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val capacity = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+        sendData(JSONObject().put("type", "station-status")
+            .put("battery", if (capacity in 0..100) capacity else -1)
+            .put("frontFacing", frontFacing)
+            .put("remoteSwitchAllowed", remoteSwitchAllowed)
+            .put("microphone", audioEnabled))
     }
 
     private fun attachRemote(track: VideoTrack) {
@@ -266,6 +413,15 @@ class RtcSession(private val context: Context) {
         peer?.close(); peer?.dispose(); peer = null
         local?.dispose(); local = null
         remote = null
+        dataChannel?.unregisterObserver(); dataChannel?.dispose(); dataChannel = null
+        micTrack?.dispose(); micTrack = null
+        micSource?.dispose(); micSource = null
+        incomingAudio = null
+        audioEnabled = false
+        remoteSwitchAllowed = false
+        remoteBattery = -1
+        frontFacing = false
+        chatHistory.clear()
         source?.dispose(); source = null
         factory?.dispose(); factory = null
         synchronized(waitingIce) { waitingIce.clear(); hasRemoteSdp = false }
