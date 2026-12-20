@@ -4,6 +4,9 @@ on:
     paths:
       - ".github/workflows/check-signaling-endpoint.yml"
       - "signaling/tests/**"
+      - "signaling/src/**"
+      - "wrangler.toml"
+      - "signaling/wrangler.toml"
   workflow_dispatch:
 
 jobs:
@@ -30,6 +33,7 @@ jobs:
           import os, json
           body = json.loads(os.environ["RESPONSE"])
           assert body.get("service") == "giamsat-signaling" and body.get("status") == "ok", body
+          assert body.get("protocol") == "0.3.0", "Cloudflare Worker is still an older deployment: " + str(body)
           print("PASS: Live GIAMSAT signaling /health endpoint")
           PY
       - name: Verify WebSocket offer answer ICE relay
